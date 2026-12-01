@@ -7,13 +7,49 @@ from urllib.parse import parse_qs, urlparse
 from . import roasts
 from .state_store import StateSnapshot, format_short_duration
 
+KNOWN_SITES = {
+    "x": "X",
+    "twitter": "X",
+    "instagram": "Instagram",
+    "facebook": "Facebook",
+    "tiktok": "TikTok",
+}
 
-def render_html(snapshot: StateSnapshot) -> str:
-    headline = html.escape(roasts.pick(roasts.BLOCKED_PAGE_HEADLINES))
-    subtitle = html.escape(roasts.pick(roasts.BLOCKED_PAGE_SUBTITLES))
+
+def normalize_site(raw_site: Optional[str]) -> Optional[str]:
+    if not raw_site:
+        return None
+    return KNOWN_SITES.get(raw_site.strip().lower())
+
+
+def render_html(snapshot: StateSnapshot, site: Optional[str] = None) -> str:
+    clean_site = normalize_site(site)
+    page_title = (
+        f"Birdcage — {clean_site} is blocked"
+        if clean_site
+        else "Birdcage — Socials are blocked"
+    )
+    badge_text = (
+        f"Birdcage Active · {clean_site}"
+        if clean_site
+        else "Birdcage Active"
+    )
+    footer_target = clean_site if clean_site else "your feeds"
+
+    headline = html.escape(roasts.format_blocked_headline(clean_site))
+    subtitle = html.escape(roasts.format_blocked_subtitle(clean_site))
     focus_time = html.escape(format_short_duration(snapshot.current_focus_seconds()))
     peeks = snapshot.stats.peeks_blocked
     resisted = snapshot.stats.unblock_attempts_abandoned
+
+    goldfish_markup = ""
+    if snapshot.stats.goldfish_triggered and snapshot.stats.shortest_peek_seconds is not None:
+        secs = int(round(snapshot.stats.shortest_peek_seconds))
+        goldfish_markup = f"""
+        <div class="goldfish-banner">
+          <strong>GOLDFISH MEMORY UNLOCKED:</strong> You lasted <strong>{secs}s</strong> after locking before peeking. Literally a goldfish.
+        </div>
+        """
 
     if not snapshot.goals:
         goals_markup = """
@@ -41,7 +77,7 @@ def render_html(snapshot: StateSnapshot) -> str:
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Birdcage — X is blocked</title>
+  <title>{html.escape(page_title)}</title>
   <style>
     :root {{
       color-scheme: dark;
@@ -81,6 +117,16 @@ def render_html(snapshot: StateSnapshot) -> str:
       border-radius: 999px;
       margin-bottom: 18px;
     }}
+    .goldfish-banner {{
+      background: rgba(245, 158, 11, 0.14);
+      border: 1px solid rgba(245, 158, 11, 0.42);
+      color: #fde68a;
+      padding: 12px 16px;
+      border-radius: 12px;
+      margin-bottom: 18px;
+      font-size: 14px;
+      line-height: 1.45;
+    }}
     h1 {{
       margin: 0 0 12px;
       font-size: clamp(28px, 5vw, 42px);
@@ -88,7 +134,7 @@ def render_html(snapshot: StateSnapshot) -> str:
       letter-spacing: -0.03em;
     }}
     .subtitle {{
-      margin: 0 0 28px;
+      margin: 0 0 24px;
       font-size: 17px;
       line-height: 1.5;
       color: var(--muted);
@@ -157,7 +203,8 @@ def render_html(snapshot: StateSnapshot) -> str:
 </head>
 <body>
   <main class="wrap">
-    <div class="badge">Birdcage Active</div>
+    <div class="badge">{html.escape(badge_text)}</div>
+    {goldfish_markup}
     <h1>{headline}</h1>
     <p class="subtitle">{subtitle}</p>
 
@@ -181,7 +228,7 @@ def render_html(snapshot: StateSnapshot) -> str:
       </div>
     </section>
 
-    <p class="footer">Close this tab (Ctrl+W) and get back to what you were doing. Really want X? Face the Walk of Shame in your system tray.</p>
+    <p class="footer">Close this tab (Ctrl+W) and get back to what you were doing. Really want {html.escape(footer_target)}? Face the Walk of Shame in your system tray.</p>
   </main>
   <script>
     async function toggleGoal(id, el) {{
@@ -222,7 +269,10 @@ class BlockedPageServer:
                 pass
 
             def do_GET(self):
-                body = render_html(snapshot_provider()).encode("utf-8")
+                parsed = urlparse(self.path)
+                qs = parse_qs(parsed.query)
+                site = qs.get("site", [None])[0]
+                body = render_html(snapshot_provider(), site=site).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))

@@ -1,3 +1,4 @@
+import atexit
 import ctypes
 import sys
 
@@ -14,7 +15,10 @@ def is_admin() -> bool:
 def relaunch_elevated() -> bool:
     if sys.platform != "win32":
         return False
-    args = " ".join(f'"{a}"' for a in ["-m", "birdcage"] + sys.argv[1:])
+    if getattr(sys, "frozen", False):
+        args = " ".join(f'"{a}"' for a in sys.argv[1:])
+    else:
+        args = " ".join(f'"{a}"' for a in ["-m", "birdcage"] + sys.argv[1:])
     rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, args, None, 1)
     return rc > 32
 
@@ -39,16 +43,46 @@ def main() -> int:
     if mutex is None:
         return 0
 
+    from PySide6.QtCore import QAbstractNativeEventFilter
     from PySide6.QtWidgets import QApplication
     from .ui.controller import AppController
     from .ui.styles import DARK_STYLESHEET
+    from .ui.tray_icon import make_tray_icon
 
     app = QApplication(sys.argv)
     app.setApplicationName("Birdcage")
     app.setQuitOnLastWindowClosed(False)
+    app.setWindowIcon(make_tray_icon(True))
     app.setStyleSheet(DARK_STYLESHEET)
 
     controller = AppController(app)
+
+    # Cleanly unblock Windows hosts on shutdown / restart / logoff so the PC never boots stuck
+    app.commitDataRequest.connect(controller.on_system_shutdown)
+    app.aboutToQuit.connect(controller.on_system_shutdown)
+    atexit.register(controller.on_system_shutdown)
+
+    shutdown_filter = None
+    if sys.platform == "win32":
+        from ctypes import wintypes
+
+        WM_QUERYENDSESSION = 0x0011
+        WM_ENDSESSION = 0x0016
+
+        class _WindowsShutdownFilter(QAbstractNativeEventFilter):
+            def nativeEventFilter(self, event_type, message):
+                if event_type in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
+                    try:
+                        msg = wintypes.MSG.from_address(int(message))
+                        if msg.message in (WM_QUERYENDSESSION, WM_ENDSESSION):
+                            controller.on_system_shutdown()
+                    except Exception:
+                        pass
+                return False, 0
+
+        shutdown_filter = _WindowsShutdownFilter()
+        app.installNativeEventFilter(shutdown_filter)
+
     controller.popover.show_near_tray()
     return app.exec()
 

@@ -14,6 +14,15 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.state_store import format_countdown, format_short_duration
+from ..core.url_matcher import ALL_SITES
+from .hostage_bird import HostageBirdWidget
+
+SITE_DISPLAY = {
+    "X": "X / Twitter",
+    "Instagram": "Instagram",
+    "Facebook": "Facebook",
+    "TikTok": "TikTok",
+}
 
 
 class TrayPopover(QWidget):
@@ -34,8 +43,9 @@ class TrayPopover(QWidget):
 
         root = QVBoxLayout(self.card)
         root.setContentsMargins(16, 16, 16, 14)
-        root.setSpacing(12)
+        root.setSpacing(11)
 
+        # Header
         header = QHBoxLayout()
         header.setSpacing(10)
 
@@ -60,11 +70,40 @@ class TrayPopover(QWidget):
         header.addWidget(self.badge)
         root.addLayout(header)
 
+        # Hostage Bird (Passive-Aggressive Tamagotchi)
+        self.hostage_bird = HostageBirdWidget()
+        root.addWidget(self.hostage_bird)
+
+        # Sites to Cage selector (2x2 toggle buttons)
+        sites_hdr = QHBoxLayout()
+        sites_title = QLabel("SITES TO CAGE")
+        sites_title.setObjectName("SectionTitle")
+        sites_hdr.addWidget(sites_title)
+        sites_hdr.addStretch()
+        self.sites_hint_lbl = QLabel("Pick sites to block")
+        self.sites_hint_lbl.setObjectName("Muted")
+        self.sites_hint_lbl.setStyleSheet("font-size: 10.5px; background: transparent;")
+        sites_hdr.addWidget(self.sites_hint_lbl)
+        root.addLayout(sites_hdr)
+
+        sites_grid = QGridLayout()
+        sites_grid.setSpacing(6)
+        self.site_buttons = {}
+        for idx, site in enumerate(ALL_SITES):
+            btn = QPushButton(SITE_DISPLAY[site])
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(lambda _=False, s=site: self.controller.toggle_site(s))
+            self.site_buttons[site] = btn
+            sites_grid.addWidget(btn, idx // 2, idx % 2)
+        root.addLayout(sites_grid)
+
+        # Primary Action Button
         self.primary_btn = QPushButton()
         self.primary_btn.setCursor(Qt.PointingHandCursor)
         self.primary_btn.clicked.connect(self._on_primary_clicked)
         root.addWidget(self.primary_btn)
 
+        # Status Banner
         self.banner_frame = QFrame()
         self.banner_frame.setVisible(False)
         banner_lay = QHBoxLayout(self.banner_frame)
@@ -77,6 +116,7 @@ class TrayPopover(QWidget):
 
         root.addWidget(self._divider())
 
+        # Goals Section
         goals_hdr = QHBoxLayout()
         g_title = QLabel("TODAY'S GOALS")
         g_title.setObjectName("SectionTitle")
@@ -104,7 +144,7 @@ class TrayPopover(QWidget):
 
         self.goals_scroll = QScrollArea()
         self.goals_scroll.setWidgetResizable(True)
-        self.goals_scroll.setMaximumHeight(165)
+        self.goals_scroll.setMaximumHeight(150)
         self.goals_container = QWidget()
         self.goals_container.setStyleSheet("background: transparent;")
         self.goals_layout = QVBoxLayout(self.goals_container)
@@ -115,6 +155,7 @@ class TrayPopover(QWidget):
 
         root.addWidget(self._divider())
 
+        # Stats Section
         stats_title = QLabel("TODAY'S SCOREBOARD")
         stats_title.setObjectName("SectionTitle")
         root.addWidget(stats_title)
@@ -133,6 +174,7 @@ class TrayPopover(QWidget):
 
         root.addWidget(self._divider())
 
+        # Footer controls
         footer = QHBoxLayout()
         footer.setSpacing(6)
 
@@ -143,9 +185,17 @@ class TrayPopover(QWidget):
         self.autostart_btn.clicked.connect(self.controller.toggle_autostart)
         footer.addWidget(self.autostart_btn)
 
-        self.preview_btn = QPushButton("Blocked Page")
+        self.receipt_btn = QPushButton("Shame Receipt")
+        self.receipt_btn.setObjectName("SubtleBtn")
+        self.receipt_btn.setCursor(Qt.PointingHandCursor)
+        self.receipt_btn.setToolTip("Copy today's Shame Receipt PNG to clipboard")
+        self.receipt_btn.clicked.connect(self.controller.copy_shame_receipt)
+        footer.addWidget(self.receipt_btn)
+
+        self.preview_btn = QPushButton("Page")
         self.preview_btn.setObjectName("SubtleBtn")
         self.preview_btn.setCursor(Qt.PointingHandCursor)
+        self.preview_btn.setToolTip("Open local blocked focus page")
         self.preview_btn.clicked.connect(self.controller.open_blocked_page)
         footer.addWidget(self.preview_btn)
 
@@ -223,6 +273,47 @@ class TrayPopover(QWidget):
     def refresh(self) -> None:
         blocked = self.controller.is_blocked
         busy = self.controller.is_busy
+        enabled = self.controller.store.get_enabled_sites()
+        enabled_set = set(enabled)
+
+        # Update Hostage Bird
+        snap_now = self.controller.store.snapshot(is_blocked=blocked)
+        self.hostage_bird.update_status(
+            is_blocked=blocked,
+            session_seconds=self.controller.store.current_session_duration(),
+            gauntlet_open=(self.controller.gauntlet is not None),
+            bird_resigned=snap_now.stats.bird_resigned,
+            clown_mode=self.controller.store.is_clown_mode(),
+        )
+
+        # Update site toggle buttons
+        self.sites_hint_lbl.setText(
+            "Locked (click off-sites to add)" if blocked else "Click to include / exclude"
+        )
+        for site, btn in self.site_buttons.items():
+            label = SITE_DISPLAY[site]
+            is_on = site in enabled_set
+            if blocked:
+                if is_on:
+                    btn.setText(f"🔒 {label}")
+                    btn.setObjectName("SiteLocked")
+                    btn.setToolTip(f"{label} is caged. Survive the Walk of Shame to unblock.")
+                else:
+                    btn.setText(f"+ {label}")
+                    btn.setObjectName("SiteOff")
+                    btn.setToolTip(f"{label} is allowed right now. Click to add it to the cage.")
+            else:
+                if is_on:
+                    btn.setText(f"✓ {label}")
+                    btn.setObjectName("SiteOn")
+                    btn.setToolTip(f"{label} will be blocked when you lock.")
+                else:
+                    btn.setText(f"○ {label}")
+                    btn.setObjectName("SiteOff")
+                    btn.setToolTip(f"{label} will stay open when you lock.")
+            btn.setEnabled(not busy)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
 
         if blocked:
             self.dot.setStyleSheet("color: #22c55e; font-size: 13px; background: transparent;")
@@ -232,10 +323,12 @@ class TrayPopover(QWidget):
                 "border-radius: 9px; padding: 3px 9px; font-size: 10.5px; font-weight: 800;"
             )
             elapsed = format_short_duration(self.controller.store.current_session_duration())
-            self.subtitle_lbl.setText(f"Socials blocked (X, IG, FB, TikTok) · {elapsed}")
-            self.primary_btn.setText("Unblock Socials (Walk of Shame)...")
+            sites_text = ", ".join(enabled) if enabled else "Socials"
+            self.subtitle_lbl.setText(f"{sites_text} blocked · {elapsed}")
+            self.primary_btn.setText("Unblock Caged Sites (Walk of Shame)...")
             self.primary_btn.setObjectName("RedOutline")
-            self.quit_btn.setToolTip("Disabled while X is caged. Face the Walk of Shame.")
+            self.primary_btn.setEnabled(not busy)
+            self.quit_btn.setToolTip("Disabled while sites are caged. Face the Walk of Shame.")
         else:
             self.dot.setStyleSheet("color: #f97316; font-size: 13px; background: transparent;")
             self.badge.setText("OPEN")
@@ -247,15 +340,23 @@ class TrayPopover(QWidget):
             if rem is not None and rem > 0:
                 self.subtitle_lbl.setText(f"Pass active · auto-relocks in {format_countdown(rem)}")
             else:
-                self.subtitle_lbl.setText("Socials are currently unblocked")
-            self.primary_btn.setText("Locking Socials..." if busy else "Lock Socials Now")
+                self.subtitle_lbl.setText("All selected sites are currently unblocked")
+            if busy:
+                self.primary_btn.setText("Locking Selected Sites...")
+            elif len(enabled) == 0:
+                self.primary_btn.setText("Select at least 1 site above to lock")
+            elif len(enabled) == len(ALL_SITES):
+                self.primary_btn.setText("Lock All 4 Socials Now")
+            else:
+                self.primary_btn.setText(f"Lock {len(enabled)} Selected ({', '.join(enabled)})")
             self.primary_btn.setObjectName("GreenPrimary")
+            self.primary_btn.setEnabled((not busy) and len(enabled) > 0)
             self.quit_btn.setToolTip("Quit Birdcage")
 
-        self.primary_btn.setEnabled(not busy)
         self.primary_btn.style().unpolish(self.primary_btn)
         self.primary_btn.style().polish(self.primary_btn)
 
+        # Banner
         banner = self.controller.status_banner
         if banner:
             kind, text = banner
@@ -273,6 +374,7 @@ class TrayPopover(QWidget):
         else:
             self.banner_frame.setVisible(False)
 
+        # Goals list
         while self.goals_layout.count():
             item = self.goals_layout.takeAt(0)
             w = item.widget()
@@ -314,11 +416,13 @@ class TrayPopover(QWidget):
                 rl.addWidget(del_btn)
                 self.goals_layout.addWidget(row)
 
+        # Stats
         self.stat_focus[1].setText(format_short_duration(snap.current_focus_seconds()))
         self.stat_peeks[1].setText(str(snap.stats.peeks_blocked))
         self.stat_defeated[1].setText(str(snap.stats.unblock_attempts_abandoned))
         self.stat_unblocks[1].setText(str(snap.stats.unblocks_completed))
 
+        # Auto-start button
         if self.controller.is_autostart_installed:
             self.autostart_btn.setText("Auto-Start: On")
             self.autostart_btn.setStyleSheet("color: #22c55e; background: transparent; border: none;")

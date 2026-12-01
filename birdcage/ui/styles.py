@@ -122,4 +122,36 @@ QProgressBar {
 }
 QProgressBar::chunk { background-color: #ef4444; border-radius: 5px; }
 QScrollArea { border: none; background: transparent; }
+
+QPushButton#SiteOn {
+    background-color: rgba(34, 197, 94, 0.16);
+    border: 1px solid rgba(34, 197, 94, 0.55);
+    color: #bbf7d0;
+    font-weight: 700;
+    padding: 6px 10px;
+    border-radius: 8px;
+}
+QPushButton#SiteOn:hover {
+    background-color: rgba(34, 197, 94, 0.24);
+}
+QPushButton#SiteLocked {
+    background-color: rgba(239, 68, 68, 0.14);
+    border: 1px solid rgba(239, 68, 68, 0.45);
+    color: #fecaca;
+    font-weight: 700;
+    padding: 6px 10px;
+    border-radius: 8px;
+}
+QPushButton#SiteOff {
+    background-color: #191921;
+    border: 1px solid #2c2c38;
+    color: #7d7d8c;
+    font-weight: 600;
+    padding: 6px 10px;
+    border-radius: 8px;
+}
+QPushButton#SiteOff:hover {
+    background-color: #22222d;
+    color: #d4d4dc;
+}
 """
